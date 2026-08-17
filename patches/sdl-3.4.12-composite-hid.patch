@@ -1,0 +1,72 @@
+diff --git a/src/joystick/darwin/SDL_iokitjoystick.c b/src/joystick/darwin/SDL_iokitjoystick.c
+index b88258f..400ec16 100644
+--- a/src/joystick/darwin/SDL_iokitjoystick.c
++++ b/src/joystick/darwin/SDL_iokitjoystick.c
+@@ -288,6 +288,30 @@ static bool ElementAlreadyAdded(const IOHIDElementCookie cookie, const recElemen
+     return false;
+ }
+ 
++static bool IsJoystickHIDUsage(const uint32_t usagePage, const uint32_t usage)
++{
++    return (usagePage == kHIDPage_GenericDesktop &&
++            (usage == kHIDUsage_GD_Joystick ||
++             usage == kHIDUsage_GD_GamePad ||
++             usage == kHIDUsage_GD_MultiAxisController));
++}
++
++static bool ElementIsInJoystickApplicationCollection(IOHIDElementRef element)
++{
++    IOHIDElementRef parent = element;
++
++    while ((parent = IOHIDElementGetParent(parent)) != NULL) {
++        if (IOHIDElementGetType(parent) == kIOHIDElementTypeCollection &&
++            IOHIDElementGetCollectionType(parent) == kIOHIDElementCollectionTypeApplication &&
++            IsJoystickHIDUsage(IOHIDElementGetUsagePage(parent),
++                               IOHIDElementGetUsage(parent))) {
++            return true;
++        }
++    }
++
++    return false;
++}
++
+ // See if we care about this HID element, and if so, note it in our recDevice.
+ static void AddHIDElement(const void *value, void *parameter)
+ {
+@@ -308,6 +332,11 @@ static void AddHIDElement(const void *value, void *parameter)
+         case kIOHIDElementTypeInput_Button:
+         case kIOHIDElementTypeInput_Axis:
+         {
++            if (!IsJoystickHIDUsage(pDevice->usagePage, pDevice->usage) &&
++                !ElementIsInJoystickApplicationCollection(refElement)) {
++                break;
++            }
++
+             switch (usagePage) { // only interested in kHIDPage_GenericDesktop and kHIDPage_Button
+             case kHIDPage_GenericDesktop:
+                 switch (usage) {
+@@ -470,19 +499,16 @@ static bool GetDeviceInfo(IOHIDDeviceRef hidDevice, recDevice *pDevice)
+     if (refCF) {
+         CFNumberGetValue(refCF, kCFNumberSInt32Type, &pDevice->usagePage);
+     }
+-    if (pDevice->usagePage != kHIDPage_GenericDesktop) {
+-        return false; // Filter device list to non-keyboard/mouse stuff
+-    }
+-
+     refCF = IOHIDDeviceGetProperty(hidDevice, CFSTR(kIOHIDPrimaryUsageKey));
+     if (refCF) {
+         CFNumberGetValue(refCF, kCFNumberSInt32Type, &pDevice->usage);
+     }
+ 
+-    if ((pDevice->usage != kHIDUsage_GD_Joystick &&
+-         pDevice->usage != kHIDUsage_GD_GamePad &&
+-         pDevice->usage != kHIDUsage_GD_MultiAxisController)) {
+-        return false; // Filter device list to non-keyboard/mouse stuff
++    if (!IsJoystickHIDUsage(pDevice->usagePage, pDevice->usage) &&
++        !IOHIDDeviceConformsTo(hidDevice, kHIDPage_GenericDesktop, kHIDUsage_GD_Joystick) &&
++        !IOHIDDeviceConformsTo(hidDevice, kHIDPage_GenericDesktop, kHIDUsage_GD_GamePad) &&
++        !IOHIDDeviceConformsTo(hidDevice, kHIDPage_GenericDesktop, kHIDUsage_GD_MultiAxisController)) {
++        return false; // Filter devices without any joystick application collection
+     }
+ 
+     /* Make sure we retain the use of the IOKit-provided device-object,
